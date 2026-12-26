@@ -32,7 +32,7 @@
 
   <text x="72" y="200" font-family="'Segoe UI',Helvetica,Arial,sans-serif"
         font-size="21" fill="#ffffff" opacity="0.82">
-    <tspan x="72" dy="0">From-scratch CoreXY FDM printer firmware on bare-metal STM32 —</tspan>
+    <tspan x="72" dy="0">From-scratch CoreXY FDM printer firmware on STM32 and FreeRTOS —</tspan>
     <tspan x="72" dy="28">motion, PID heat, G-code &amp; SD card. No Marlin involved.</tspan>
   </text>
 

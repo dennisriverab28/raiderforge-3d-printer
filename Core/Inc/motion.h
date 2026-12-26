@@ -94,6 +94,9 @@ typedef struct {
     float pos_y;
     float pos_z;
     float pos_e;
+    float a_step_residual;   /* Fractions of a step carried into the next move */
+    float b_step_residual;
+    float z_step_residual;
     float e_step_residual;
     float target_x;
     float target_y;
@@ -105,6 +108,7 @@ typedef struct {
     uint8_t motion_finished;
     uint8_t homing_finished;
     uint32_t move_start_time;
+    uint32_t move_timeout_ms;
 
     uint32_t Motion_Tail;
 

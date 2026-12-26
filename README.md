@@ -12,120 +12,114 @@
 </p>
 
 <p align="center">
-  Custom firmware for a <b>fully scratch-built FDM 3D printer</b> — designed, assembled, and coded
-  from the ground up. Runs on an STM32G0B1RET6 (Cortex-M0+) with CoreXY kinematics and a<br>
-  direct-drive extruder: real-time motion, PID heat, G-code parsing, display and SD card. <b>No Marlin involved.</b>
+  Custom firmware for a <b>3D printer we designed, built and wired from scratch</b>. It runs on an STM32G0B1
+  (Cortex-M0+) and handles CoreXY motion, PID temperature control and printing<br>
+  G-code from an SD card. <b>No Marlin involved.</b>
 </p>
 
 <p align="center">
-  <i>ECE 4380 — Embedded Systems Capstone, Texas Tech University · Dennis Rivera · Quinton Cook · Matthew Garcia</i>
+  <i>Senior Capstone Lab, Texas Tech University · Dennis Rivera · Quinton Cook · Matthew Garcia</i>
 </p>
 
 ---
 
-## 👥 Team & ownership
+<p align="center">
+  <img src="docs/photos/printing.jpg" alt="RaiderForge printing, with the nozzle at 207 of 210 C on its screen" width="48%">
+  <img src="docs/photos/electronics.jpg" alt="The control board, power boards and stepper drivers on the back of the printer" width="48%">
+</p>
 
-| Who | Owned |
-|---|---|
-| **Dennis Rivera** (firmware lead) | FreeRTOS task architecture, CoreXY kinematics & motion control, PID heater control + thermistor/ADC conditioning, MOSFET heater drive, motor driver board, buck/boost power management, system integration & testing |
-| **Quinton Cook** | G-code parser and SD-card (FATFS) mounting, mapped to the motion/heater APIs |
-| **Matthew Garcia** | Display subsystem (Ender-3 LCD / u8g2 integration) |
+## Results
 
----
+- **It printed.** Calibration squares came out well, with clean extrusion.
+- **Benchy layers shifted.** We didn't solve it at the time. A later review found a likely cause in the code:
+  each move dropped the leftover fraction of a step. Those errors cancel on a square but add up on curves.
+  It is fixed here and covered by a test.
+- **Motion was calibrated by measurement:** 20,445 steps over 216 mm of travel, or 94.65 steps/mm (about 0.01 mm per step).
 
-## ✨ What it does
-
-- 🧲 **CoreXY motion** — coordinated X/Y stepper motion with acceleration ramping; endstop-based
-  homing for X, Y, Z.
-- 🌡️ **PID heat control** — closed-loop hotend and heated-bed temperature regulation with
-  thermistor feedback.
-- 📄 **G-code engine** — parses G-code from the SD card and dispatches commands to motion, heat,
-  extruder, and fans.
-- 🧵 **Direct-drive extruder** — filament feed/retract with calibration routines.
-- 🌀 **Fan control** — PWM part-cooling and hotend fans.
-- 🖥️ **Display** — live telemetry (temperatures, position, print status) on an Ender-3-compatible screen.
-- 💾 **SD card** — FATFS-based reads of G-code files.
-- 🧩 **FreeRTOS** — multitasking architecture coordinating each subsystem concurrently, with an
-  interactive UART debug/test menu for bring-up.
-
-## 🏗 Architecture
+## How it works
 
 ```mermaid
 flowchart LR
-    SD[(SD card · FATFS)] --> PARSE[G-code parser]
-    PARSE --> DISP[Command dispatch]
-    DISP --> MOT[CoreXY motion → steppers]
-    DISP --> EXT[Extruder]
-    DISP --> HEAT[PID heater · hotend + bed]
-    DISP --> FAN[Fans]
-    TH[Thermistors · ADC] --> HEAT
-    subgraph RTOS [FreeRTOS]
-        DISP
-        MOT
-        HEAT
-    end
-    RTOS --> SCR[Ender-3 display]
-    UART[UART debug menu] -.-> RTOS
+    SD[(SD card)] --> PARSE[G-code parser]
+    PARSE --> MOT[Motion: CoreXY, Z, extruder]
+    PARSE --> HOT[Hotend PID]
+    PARSE --> BED[Bed PID]
+    PARSE --> FAN[Part fan]
+    TH[Thermistors] --> HOT
+    TH --> BED
 ```
 
-## 🔌 Hardware
+- **FreeRTOS:** 8 tasks connected by 6 queues, on a 16 MHz Cortex-M0+. The firmware uses about 91 KB of the 512 KB flash.
+- **Motion:** timer interrupts count every step pulse, so each motor takes exactly the steps it was asked for.
+  The two CoreXY motors share one timer and stay in sync when they need different step counts.
+- **Temperature:** each heater runs a PID loop 10 times a second. Readings average 16 samples and reject outliers.
+- **Heater safety:** a shorted sensor, an open sensor or an over-temperature reading turns the heater off.
+- **Homing:** fast approach, back off, then a slow approach on each axis.
 
-| Component | Detail |
-| --------- | ------ |
-| MCU | STM32G0B1RET6 (ARM Cortex-M0+) |
-| Frame | Custom 2020 aluminum extrusion |
-| Kinematics | CoreXY |
-| Extruder | Direct drive |
-| Bed | AC-to-DC heated bed + thermistor |
-| Hotend | Standard FDM hotend + thermistor |
-| Display | Ender 3 EXP3-compatible screen |
-| Storage | microSD (FATFS middleware) |
-| RTOS | FreeRTOS |
+## Hardware
 
-## 🗂 Project structure
+| Part | Detail |
+|---|---|
+| Controller | ST Nucleo-G0B1RE |
+| Frame and motion | Aluminum extrusion, CoreXY belts, leadscrew Z, direct-drive extruder |
+| Motors | 4 stepper drivers on their own board, to keep motor noise away from the rest of the electronics |
+| Power | Buck converters for the lower-voltage supplies, MOSFET modules for the heaters and fans |
+| Boards | Off-the-shelf modules, hand-soldered onto proto boards and wired into one system |
+| Screen | 128x64 LCD with a rotary encoder |
+| Storage | microSD |
 
-```text
-├── Core/
-│   ├── Inc/                 # subsystem headers (motion, heater, parser, sdcard, …)
-│   └── Src/
-│       ├── main.c           # init + task creation
-│       ├── motion.c         # CoreXY motion, acceleration, step generation
-│       ├── heater.c / bed_heater.c   # PID heat control
-│       ├── thermistor.c     # ADC → temperature
-│       ├── homing.c         # endstop homing
-│       ├── parser.c / gcodefuncs.c   # G-code parse + execute
-│       ├── sdcard.c         # FATFS SD reads
-│       ├── display.c        # Ender 3 screen
-│       └── app_freertos.c   # FreeRTOS task definitions
-├── Drivers/ · Middlewares/  # STM32 HAL + CMSIS, FreeRTOS + FATFS
-├── QBC_RaiderForge_04_21_26.ioc   # CubeMX peripheral config
-├── Makefile · STM32G0B1RETX_*.ld  # build + linker scripts
-├── docs/                    # state-architecture diagrams (draw.io)
-└── REFERENCES.md
-```
+<p align="center">
+  <img src="docs/photos/wired.jpg" alt="The fully wired printer" width="60%">
+</p>
 
-## 🚀 Build & flash
+## Team
 
-**STM32CubeIDE** — import the project and build for the STM32G0B1RET6 target, then flash over ST-Link.
+| Who | Owned |
+|---|---|
+| **Dennis Rivera** (firmware lead) | Motion and kinematics, stepper driver, heater control, thermistors, debug tools, electronics, integration and testing |
+| **Quinton Cook** | G-code parser, SD card, semaphores and mutexes |
+| **Matthew Garcia** | Display |
 
-**Command line** (arm-none-eabi toolchain):
+We used AI tools to help patch and integrate parts of the code.
+
+## Changes since the capstone
+
+In December 2026 the code was reviewed again with AI help, and the bugs below were fixed and given tests.
+**These fixes have been tested in simulation only, not on the printer.** The version we ran is in the
+[earlier commits](../../commits/main).
+
+- The hotend now accepts a new target at any time. Before, it read only one, so the end-of-print shutoff could be missed.
+- A motion fault or failed homing now stops the motors and turns both heaters off. Before, it could stop the heater tasks from running.
+- Leftover step fractions carry into the next move.
+- Long, slow moves no longer trip the timeout.
+
+## What is not finished
+
+- **Acceleration:** the ramp code exists but isn't active, so moves start at full speed.
+- **Display:** it worked in a separate build (see the photo) but is off by default here. `make DISPLAY=1` turns it on. That build compiles but hasn't been tested on the printer.
+- **Travel limit switches:** the maximum-travel switches are wired but not checked while moving.
+- **Temperature offset:** the integral term is capped at 18% power, so the hotend can settle a few degrees low.
+- **`debug_build/`:** files from our separate hardware test build. They are kept for reference and don't compile with this version.
+
+## Build
+
+Needs the [Arm GNU toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads), or import the project into STM32CubeIDE.
 
 ```bash
-make                  # builds into Debug/
-# flash the resulting .elf / .bin via ST-Link (e.g. STM32CubeProgrammer)
+make          # firmware, in build/
+make flash    # program the board over ST-Link
+make test     # logic tests on your computer, no printer needed
 ```
 
-The interactive UART debug menu lets you exercise each subsystem (motion, heat, extruder, display)
-individually during bring-up.
+## Files
 
-## 🧰 Stack
-
-| Layer | Tech |
-| ----- | ---- |
-| MCU | STM32G0B1RET6 (Cortex-M0+) |
-| Language | C (bare-metal + STM32 HAL) |
-| RTOS | FreeRTOS |
-| Storage | FATFS (microSD) |
-| Motion | CoreXY, stepper drivers, acceleration ramping |
-| Control | PID heat, thermistor ADC, PWM fans |
-| Tooling | STM32CubeMX / CubeIDE, Makefile, arm-none-eabi |
+```text
+Core/Src/motion.c, stepper.c, homing.c    Motion
+Core/Src/heater.c, bed_heater.c           Temperature control
+Core/Src/thermistor.c, bed_thermistor.c   Sensor reading and filtering
+Core/Src/parser.c, gcodefuncs.c, sdcard.c G-code and SD card
+Core/Src/display.c                        Screen
+Core/Src/main.c                           Setup and task creation
+tests/                                    Logic tests
+docs/                                     Diagrams and photos
+```

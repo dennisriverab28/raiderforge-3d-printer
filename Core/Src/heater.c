@@ -40,6 +40,7 @@ extern ADC_HandleTypeDef hadc1;
 //static Hotend_FanMode_t part_fan_mode = HOTEND_FAN_MODE_OFF;
 
 static void hotend_apply_command(Heater_t *hotend, const Hotend_Command_t *cmd);
+static void hotend_process_queue(Heater_t *hotend, Hotend_Command_t *command);
 static void hotend_set_state(Heater_t *heater,Heater_State_t new_state);
 static void hotend_clear_ready_sem(void);
 static Heater_State_t hotend_get_state(Heater_t *hotend);
@@ -77,7 +78,7 @@ static void set_pwm(Heater_t *heater, uint16_t duty)
 
 // ═══════════════════════════════════════════════════════════════════════════
 // FAULT DETECTION (graduated levels)
-// Professor feedback: "kinda ass approach" on binary flag → 7-level system
+// Replaces a single yes/no fault flag with graduated levels.
 // ═══════════════════════════════════════════════════════════════════════════
 
 static Heater_Fault_t check_faults(Heater_t *heater, float temp, float dt_s)
@@ -863,6 +864,16 @@ static void hotend_apply_command(Heater_t *hotend, const Hotend_Command_t *cmd)
 
 }
 
+/* Pick up a new target in any state, so M104 S0 always reaches the heater. */
+static void hotend_process_queue(Heater_t *hotend, Hotend_Command_t *command)
+{
+    if (hotend == NULL || xHotendQueue == NULL) return;
+
+    if (xQueueReceive(xHotendQueue, command, 0U) == pdTRUE) {
+        hotend_apply_command(hotend, command);
+    }
+}
+
 void Hotend_ModuleInit(Heater_t *heater)
 {
     Heater_Config_t config = {
@@ -890,6 +901,11 @@ void Hotend_ModuleInit(Heater_t *heater)
 
 }
 
+Heater_t *Hotend_GetHandle(void)
+{
+    return &hotend_heater;
+}
+
 void Hotend_Task(void *pvParameters)
 {
 	static Hotend_Command_t command;
@@ -897,17 +913,13 @@ void Hotend_Task(void *pvParameters)
     (void)pvParameters;
     Hotend_ModuleInit(&hotend_heater);
     for (;;) {
+    	    hotend_process_queue(&hotend_heater, &command);
+
     	    switch (hotend_get_state(&hotend_heater)) {
     	        case HEATER_STATE_INIT:
     	            hotend_handle_init_state(&hotend_heater);
-    	            hotend_set_state(&hotend_heater, HEATER_STATE_IDLE);
     	            break;
     	        case HEATER_STATE_IDLE:
-    	        	if(xQueueReceive(xHotendQueue, &command, portMAX_DELAY) == pdTRUE)
-    	        	{
-                        hotend_apply_command(&hotend_heater, &command);
-    	        	}
-                    break;
     	        case HEATER_STATE_OFF:
     	            hotend_handle_off_state(&hotend_heater);
     	            break;
@@ -933,94 +945,3 @@ void Hotend_Task(void *pvParameters)
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
-
-
-//uint8_t Hotend_RequestTarget(float temp_c)
-//{
-//    Hotend_Command_t cmd = {
-//        .type = HOTEND_CMD_SET_TARGET,
-//        .value = temp_c
-//    };
-//
-//    if (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING && xHotendQueue != NULL) {
-//        return (xQueueSend(xHotendQueue, &cmd, 0U) == pdPASS) ? 1U : 0U;
-//    }
-//
-//    hotend_apply_command(&cmd);
-//    return 1U;
-//}
-//
-//uint8_t Hotend_RequestPartFanPercent(uint8_t percent)
-//{
-//    Hotend_Command_t cmd = {
-//        .type = HOTEND_CMD_SET_PART_FAN_PERCENT,
-//        .value = (float)percent
-//    };
-//
-//    if (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING && xHotendQueue != NULL) {
-//        return (xQueueSend(xHotendQueue, &cmd, 0U) == pdPASS) ? 1U : 0U;
-//    }
-//
-//    hotend_apply_command(&cmd);
-//    return 1U;
-//}
-//
-//uint8_t Hotend_RequestAllOff(void)
-//{
-//    Hotend_Command_t cmd = {
-//        .type = HOTEND_CMD_ALL_OFF,
-//        .value = 0.0f
-//    };
-//
-//    if (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING && xHotendQueue != NULL) {
-//        return (xQueueSend(xHotendQueue, &cmd, 0U) == pdPASS) ? 1U : 0U;
-//    }
-//
-//    hotend_apply_command(&cmd);
-//    return 1U;
-//}
-
-//Heater_State_t Hotend_GetState(void)
-//{
-//    return hotend_state;
-//}
-//
-//Hotend_FanMode_t Hotend_GetHotendFanMode(void)
-//{
-//    return hotend_fan_mode;
-//}
-//
-//Hotend_FanMode_t Hotend_GetPartFanMode(void)
-//{
-//    return part_fan_mode;
-//}
-//
-//uint8_t Hotend_Ready(void)
-//{
-//    return (hotend_state == HEATER_RUN_STATE_HOLDING) ? 1U : 0U;
-//}
-
-//uint8_t Hotend_WaitReady(uint32_t timeout_ms)
-//{
-//    uint32_t start_ms;
-//
-//    if (Hotend_Ready()) return 1U;
-//    if (hotend_state == HEATER_RUN_STATE_FAULT) return 0U;
-//
-//    if (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING && xHotendReadySem != NULL) {
-//        if (xSemaphoreTake(xHotendReadySem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
-//            return Hotend_Ready();
-//        }
-//        return Hotend_Ready();
-//    }
-//
-//    start_ms = HAL_GetTick();
-//    while ((HAL_GetTick() - start_ms) < timeout_ms) {
-//        Hotend_TaskStep();
-//        if (Hotend_Ready()) return 1U;
-//        if (hotend_state == HEATER_RUN_STATE_FAULT) return 0U;
-//        HAL_Delay(100);
-//    }
-//
-//    return 0U;
-//}

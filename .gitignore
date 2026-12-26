@@ -19,3 +19,9 @@ build.log
 # OS
 .DS_Store
 Thumbs.db
+
+Debug/
+Release/
+
+tests/test_heater
+tests/test_motion

@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 // ═══════════════════════════════════════════════════════════════════════════
-// GRADUATED FAULT LEVELS (Professor feedback: replace binary flag)
+// GRADUATED FAULT LEVELS
 // ═══════════════════════════════════════════════════════════════════════════
 
 typedef enum {
@@ -182,6 +182,7 @@ void Heater_SetPWM(Heater_t *heater, uint8_t percent);
 
 /* Hotend/nozzle module orchestration */
 void Hotend_ModuleInit(Heater_t *heater);
+Heater_t *Hotend_GetHandle(void);
 void Hotend_Task(void *pvParameters);
 void Hotend_TaskStep(void);
 uint8_t Hotend_RequestTarget(float temp_c);

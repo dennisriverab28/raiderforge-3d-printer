@@ -241,8 +241,17 @@ void DisableSteppers(void){
 //    Stepper_Enable(&DDRlo.motor_e, 0);
 }
 
+/* The heater task clears its "ready" semaphore when it takes a new target. Wait for
+ * that first, or a signal left over from the previous target ends the wait early. */
+static void WaitForCommandTaken(QueueHandle_t queue){
+	while(uxQueueMessagesWaiting(queue) > 0U){
+		vTaskDelay(pdMS_TO_TICKS(10));
+	}
+}
+
 void WaitForHotendTemperature(char *cmd){
 	SetHotendTemperature(cmd);
+	WaitForCommandTaken(xHotendQueue);
 
 	if(xSemaphoreTake(xHotendReadySem, pdMS_TO_TICKS(600000U)) != pdTRUE)
 	{
@@ -261,6 +270,7 @@ void SetLCDMessage(char *cmd){
 
 void WaitForBedTemp(char *cmd){
 	SetBedTemp(cmd);
+	WaitForCommandTaken(xBedQueue);
 
 	if(xSemaphoreTake(xBedReadySem, pdMS_TO_TICKS(600000U)) != pdTRUE)
 	{

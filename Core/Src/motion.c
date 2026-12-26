@@ -9,11 +9,14 @@
 #include <qbc_globals.h>
 #include "printer_config.h"
 #include "homing.h"
+#include "heater_types.h"
 #include "uart_debug.h"
 #include <math.h>
 #include <main.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define MOVE_TIMEOUT_MARGIN_MS 5000U
 
 extern TIM_HandleTypeDef htim1;
 extern TIM_HandleTypeDef htim3;
@@ -54,8 +57,12 @@ void Motors_Init(Motion_t *motion, Config_t *config)
 	motion->cxy_move_distance = 0;
 	motion->z_move_distance = 0;
 	motion->e_move_distance = 0;
+	motion->a_step_residual = 0.0f;
+	motion->b_step_residual = 0.0f;
+	motion->z_step_residual = 0.0f;
 	motion->e_step_residual = 0.0f;
 	motion->move_start_time = 0;
+	motion->move_timeout_ms = MOVE_TIMEOUT_MARGIN_MS;
 	motion->state = MOTION_INIT;
 
 	Status_Init(&motion->a_status);
@@ -326,6 +333,16 @@ Motion_States_t Motion_GetState(Motion_t *motion)
 
 }
 
+/* Whole steps for this move. The leftover fraction is carried into the next move, so
+ * rounding can't add up into a layer shift on curves made of many short segments. */
+static int32_t steps_with_carry(float distance_mm, float steps_per_mm, float *residual)
+{
+    float exact = (distance_mm * steps_per_mm) + *residual;
+    int32_t whole = (int32_t)exact;
+    *residual = exact - (float)whole;
+    return whole;
+}
+
 void Motion_Move(Motion_t *motion, MotionCommand_t *cmd)
 {
     if (!motion) return;
@@ -359,9 +376,9 @@ void Motion_Move(Motion_t *motion, MotionCommand_t *cmd)
 
     float cxy_dist = sqrtf(dx * dx + dy * dy);
 
-    int32_t steps_a = (int32_t)((dx + dy) * motion->config->a_steps_per_mm);
-    int32_t steps_b = (int32_t)((dx - dy) * motion->config->b_steps_per_mm);
-    int32_t steps_z = (int32_t)(z_dist * (motion->config->z_steps_per_mm));
+    int32_t steps_a = steps_with_carry(dx + dy, motion->config->a_steps_per_mm, &motion->a_step_residual);
+    int32_t steps_b = steps_with_carry(dx - dy, motion->config->b_steps_per_mm, &motion->b_step_residual);
+    int32_t steps_z = steps_with_carry(z_dist, motion->config->z_steps_per_mm, &motion->z_step_residual);
     Motion_EPlan_t e_plan;
     Motion_EvaluateExtruderPlan(motion, cmd, target_x, target_y, target_z,
                                  target_e, cmd->speed_mm_s, &e_plan);
@@ -445,6 +462,15 @@ void Motion_Move(Motion_t *motion, MotionCommand_t *cmd)
     motion->z_move_distance   = z_dist;
     motion->e_move_distance   = e_plan.delta_e_mm;
     motion->move_start_time   = HAL_GetTick();
+
+    /* Time out only if a move takes well over its expected time. A fixed limit
+     * would fault on slow but valid moves, such as a long Z travel. */
+    float expected_s = move_time_s;
+    float z_time_s = fabsf(z_dist) / (Z_FEEDRATE_MM_MIN / 60.0f);
+    float e_time_s = (freq_e > 0U) ? ((float)abs_e / (float)freq_e) : 0.0f;
+    if (z_time_s > expected_s) expected_s = z_time_s;
+    if (e_time_s > expected_s) expected_s = e_time_s;
+    motion->move_timeout_ms   = (uint32_t)(expected_s * 1500.0f) + MOVE_TIMEOUT_MARGIN_MS;
 
     motion->a_status.is_moving  = 1;
     motion->b_status.is_moving  = 1;
@@ -624,6 +650,16 @@ void Motion_JogStop(Motion_t *motion)
 
 
 
+/* Both heater queues hold one command, so overwrite whatever is waiting. */
+static void motion_heaters_off(void)
+{
+    Hotend_Command_t hotend_off = { .hotend_en = 0U, .hotend_target = 0.0f, .state = HEATER_STATE_OFF };
+    Bed_Command_t bed_off = { .bed_en = 0U, .bed_target = 0.0f, .state = HEATER_STATE_OFF };
+
+    if (xHotendQueue != NULL) (void)xQueueOverwrite(xHotendQueue, &hotend_off);
+    if (xBedQueue != NULL) (void)xQueueOverwrite(xBedQueue, &bed_off);
+}
+
 void Motion_Task(void *pvParameters)
 {
 	(void)pvParameters;
@@ -742,8 +778,20 @@ void Motion_Task(void *pvParameters)
 				while(!motion.homing_finished)
 				{
 					Homing_Update(&motion, &homing, &command);
+					if (Homing_HasFailed(&homing)) {
+						Motion_SetState(&motion, MOTION_FAULT);
+						break;
+					}
 					vTaskDelay(pdMS_TO_TICKS(10));
 				}
+
+				if (Motion_GetState(&motion) == MOTION_FAULT) {
+					break;
+				}
+
+				motion.a_step_residual = 0.0f;
+				motion.b_step_residual = 0.0f;
+				motion.z_step_residual = 0.0f;
 
 				command.state = MOTION_IDLE;
 				xSemaphoreGive(xMotionUpdateMutex);
@@ -769,7 +817,7 @@ void Motion_Task(void *pvParameters)
 						break;
 					}
 
-					if ((HAL_GetTick() - motion.move_start_time) > 30000U) {
+					if ((HAL_GetTick() - motion.move_start_time) > motion.move_timeout_ms) {
 						Motion_Emergency_Stop(&motion);
 						Motion_SetState(&motion, MOTION_FAULT);
 						break;
@@ -814,7 +862,11 @@ void Motion_Task(void *pvParameters)
 				break;
 			case MOTION_FAULT:
 
+				/* Stay stopped until reset. The delay matters: this task has the highest
+				 * priority, so without it the heater tasks would never run again. */
 				Motion_Emergency_Stop(&motion);
+				motion_heaters_off();
+				vTaskDelay(pdMS_TO_TICKS(100));
 
 				break;
 			case MOTION_SET_POS:

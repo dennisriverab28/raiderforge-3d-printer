@@ -2,7 +2,7 @@
 #include "main.h"
 #include "globals_m.h"
 #include "u8g2.h"
-#include "printer_config.h"   /* Printer_GetNozzleTemp, Printer_GetNozzleTarget */
+#include "printer_config.h"
 #include "bed_heater.h"         /* BedHeater_GetTemp, BedHeater_GetTarget */
 #include <stdio.h>
 
@@ -125,12 +125,9 @@ void init_display(void)
 
 //used to show the telemetry screen
 void telemetry_display(){
-    /* ── Live temperature data from DDRlo ─────────────────────────────────
-     * Printer_GetNozzleTemp/Target read DDRlo.hotend (same struct Heater
-     * tasks write to). BedHeater_GetTemp reads the bed_heater static.
-     * Both are updated by HeaterTask at 10Hz so always current.           */
-    float he_actual  = Printer_GetNozzleTemp();
-    float he_target  = Printer_GetNozzleTarget();
+    /* Live values, updated 10 times a second by the two heater tasks. */
+    float he_actual  = Heater_GetTemp(Hotend_GetHandle());
+    float he_target  = Heater_GetTarget(Hotend_GetHandle());
     float bed_actual = BedHeater_GetTemp();
     float bed_target = BedHeater_GetTarget();
 

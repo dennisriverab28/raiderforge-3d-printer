@@ -442,7 +442,7 @@ stateDiagram-v2
 
     Motion_Move --> Motion_Move : compute targets, CoreXY A/B steps, Z steps, E steps
     Motion_Move --> Motion_Idle : all steppers done, positions committed, xMotionDoneSem given
-    Motion_Move --> Motion_Fault : move timeout over 30 seconds
+    Motion_Move --> Motion_Fault : move takes too long or homing fails
 
     Motion_Set_Pos --> Motion_Idle : update stored X/Y/Z/E position
     Motion_Set_Accel --> Motion_Idle : update stepper acceleration
