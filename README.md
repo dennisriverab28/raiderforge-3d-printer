@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="RaiderForge 3D Printer Firmware" width="100%">
+  <img src="docs/banner.svg" alt="3D Printer Built From Scratch" width="100%">
 </p>
 
 <p align="center">
