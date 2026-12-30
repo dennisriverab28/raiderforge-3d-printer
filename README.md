@@ -30,10 +30,10 @@
 
 ## Results
 
-- **It printed.** Calibration squares came out well, with clean extrusion.
-- **Benchy layers shifted.** We didn't solve it at the time. A later review found a likely cause in the code:
-  each move dropped the leftover fraction of a step. Those errors cancel on a square but add up on curves.
-  It is fixed here and covered by a test.
+- **It printed.** It printed from an SD card: calibration squares, calibration cubes and a Benchy-style boat.
+- **Layers shifted to the right.** This showed up on the boat, the cubes and some of the squares, and we didn't solve it.
+  Possible causes include belt tension, motor current, electrical noise and rounding in the code. The rounding is fixed here
+  (each move used to drop the leftover fraction of a step), but the fix hasn't been tried on the printer.
 - **Motion was calibrated by measurement:** 20,445 steps over 216 mm of travel, or 94.65 steps/mm (about 0.01 mm per step).
 
 ## How it works
@@ -77,14 +77,12 @@ flowchart LR
 | Who | Owned |
 |---|---|
 | **Dennis Rivera** (firmware lead) | Motion and kinematics, stepper driver, heater control, thermistors, debug tools, electronics, integration and testing |
-| **Quinton Cook** | G-code parser, SD card, semaphores and mutexes |
-| **Matthew Garcia** | Display |
-
-We used AI tools to help patch and integrate parts of the code.
+| **Quinton Cook** | G-code parser, SD card, queues, semaphores and mutexes, and help integrating motion |
+| **Matthew Garcia** | Display, mechanical design and 3D-printed mounts |
 
 ## Changes since the capstone
 
-In December 2026 the code was reviewed again with AI help, and the bugs below were fixed and given tests.
+In December 2026 the code was reviewed again, and the bugs below were fixed and given tests.
 **These fixes have been tested in simulation only, not on the printer.** The version we ran is in the
 [earlier commits](../../commits/main).
 
